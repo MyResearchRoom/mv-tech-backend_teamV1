@@ -405,8 +405,7 @@ const prospectProjectRules = [
   body("project.status").optional().isIn(["ACTIVE", "INACTIVE"]),
   body("project.projectDescription").optional(optional).trim(),
   body("project.expectedTimeline").optional(optional).trim().isLength({ max: 100 }),
-  // fireAuthority text is filled from this master ID (FIRE_AUTHORITY); "" clears it
-  masterIdRule("project.fireAuthorityId"),
+  body("project.fireAuthority").optional(optional).trim().isLength({ max: 150 }),
   body("project.fireRequirements").optional(optional).trim(),
 ];
 

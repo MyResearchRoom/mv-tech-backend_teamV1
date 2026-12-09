@@ -12,13 +12,6 @@ const { MODULE_KEYS } = require("../utils/constants");
 
 // open to employees who have Prospects or BOQ & Estimation
 const ESTIMATION_SCREENS = [MODULE_KEYS.PROSPECTS, MODULE_KEYS.BOQ_ESTIMATION];
-// BOQ lines of an estimation, also read by a quotation's view (Quotations & PO, Clients, Projects)
-const ESTIMATION_ITEMS_READ_SCREENS = [
-    ...ESTIMATION_SCREENS,
-    MODULE_KEYS.QUOTATIONS_PO,
-    MODULE_KEYS.CLIENTS,
-    MODULE_KEYS.PROJECTS,
-];
 
 /* ---------------- create ---------------- */
 
@@ -53,7 +46,7 @@ router.get(
 // only prospect_estimation_items of one estimation (quantities, prices, labour & installation, master list name)
 router.get(
     "/:id/items",
-    authenticate(), checkAccess(ESTIMATION_ITEMS_READ_SCREENS),
+    authenticate(), checkAccess(ESTIMATION_SCREENS),
     estimationRules.estimationIdRule,
     validate,
     prospectEstimationController.getEstimationItems

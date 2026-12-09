@@ -14,8 +14,6 @@ const MASTER_TYPE_CODES = Object.freeze({
   // prospect_projects
   PROJECT_TYPE: "PROJECT_TYPE",
   PROJECT_STATUS: "PROJECT_STATUS",
-  // prospect_projects.fireAuthorityId and clients.fireAuthorityId
-  FIRE_AUTHORITY: "FIRE_AUTHORITY",
   // prospect_towers
   TOWER_OCCUPANCY: "TOWER_OCCUPANCY",
   TOWER_STATUS: "TOWER_STATUS",

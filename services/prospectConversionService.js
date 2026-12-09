@@ -2,31 +2,25 @@ const {
   sequelize, Prospect, ProspectProject, ProspectTower, Quotation, Client, Project, ActivityLog,
 } = require("../models");
 const { httpError } = require("./prospectTowerService");
-const { coverageOf, floorListText } = require("./quotationFloorService");
 
 // Prospect conversion
-//   legal entity (prospect_projects)            -> one CLIENT (all its details copied)
-//   ACCEPTED quotation of a tower               -> one PROJECT of that client
-// A tower quoted floor-wise (floors 1-6 in one quotation, 7-10 in another) becomes one project
-// per accepted quotation. Floors without an accepted quotation are not converted (the tower is
-// listed as skipped with those floors), and a legal entity with nothing to convert doesn't
-// become a client.
+//   legal entity (prospect_projects)                  -> one CLIENT (all its details copied)
+//   tower with an ACCEPTED quotation (prospect_towers) -> one PROJECT of that client
+// Towers without an accepted quotation are not converted (listed as skipped), and a legal
+// entity with no such tower doesn't become a client.
 //
-// Conversion can run again: accepted quotations that are already projects are left alone (listed
-// as converted), and a legal entity that is already a client gets the new projects under that
-// same client. The prospect becomes PARTIALLY_CONVERTED while some floors / towers are still not
-// projects, and CONVERTED (read-only) once every floor of every tower is in a project.
-// A tower is read-only once it has a project; its remaining floors can still be quoted from its
-// approved BOQ.
+// Conversion can run again: towers that are already projects are left alone (listed as
+// converted), and a legal entity that is already a client gets the new projects under that
+// same client. The prospect becomes PARTIALLY_CONVERTED while some towers are still not
+// projects (they stay editable), and CONVERTED (read-only) once every tower is a project.
 //
 // Project values:
 //   code           PRJ-<year>-<n>                     name        "<legal entity> - <tower>"
-//                                                                  (+ " (Floors 1, 2 …)" when floor-wise)
 //   clientId       the client of its legal entity     location    legal entity location (or city)
 //   projectType    legal entity project type          status      MOBILISATION (first execution stage)
 //   startDate      conversion date                    dueDate     startDate + quotation delivery period
 //   projectManager legal entity contact person        contractValue  accepted quotation grandTotal
-//   description    accepted quotation title           floors      tower floors (quoted floor count when floor-wise)
+//   description    accepted quotation title           floors      tower floors
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const toDateOnly = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
@@ -58,9 +52,8 @@ const QUOTATION_ATTRIBUTES = [
   "deliveryPeriodValue", "deliveryPeriodUnit", "acceptedAt",
 ];
 
-// The accepted quotations of each tower (oldest first; an accepted quotation is final, so each
-// quotation number has at most one), and the latest quotation of each tower (to say why a tower
-// is skipped).
+// The accepted quotation of each tower (highest revision), and the latest quotation
+// of each tower (to say why a tower is skipped).
 const loadTowerQuotations = async (prospectId, transaction) => {
   const quotations = await Quotation.findAll({
     where: { prospectId },
@@ -73,8 +66,8 @@ const loadTowerQuotations = async (prospectId, transaction) => {
   for (const quotation of quotations) {
     if (!latest.has(quotation.towerId)) latest.set(quotation.towerId, quotation);
     if (quotation.status !== "ACCEPTED") continue;
-    if (!accepted.has(quotation.towerId)) accepted.set(quotation.towerId, []);
-    accepted.get(quotation.towerId).unshift(quotation);
+    const current = accepted.get(quotation.towerId);
+    if (!current || quotation.revision > current.revision) accepted.set(quotation.towerId, quotation);
   }
   return { accepted, latest };
 };
@@ -102,26 +95,10 @@ const buildPlan = async (prospectId, { transaction, lock = false } = {}) => {
         model: ProspectTower,
         as: "towers",
         attributes: ["id", "towerName", "floors"],
-        include: [
-          {
-            association: "convertedProjects",
-            attributes: ["id", "code", "name", "sourceQuotationId"],
-            required: false,
-          },
-          {
-            association: "floorRecords",
-            attributes: ["id", "towerId", "floorNo", "floorLabel"],
-            separate: true,
-            order: [["floorNo", "ASC"], ["id", "ASC"]],
-          },
-        ],
+        include: [{ association: "convertedProject", attributes: ["id", "code", "name"], required: false }],
       },
     ],
-    order: [
-      ["id", "ASC"],
-      [{ model: ProspectTower, as: "towers" }, "id", "ASC"],
-      [{ model: ProspectTower, as: "towers" }, { model: Project, as: "convertedProjects" }, "id", "ASC"],
-    ],
+    order: [["id", "ASC"], [{ model: ProspectTower, as: "towers" }, "id", "ASC"]],
     transaction,
   });
   const { accepted, latest } = await loadTowerQuotations(prospectId, transaction);
@@ -137,103 +114,55 @@ const buildPlan = async (prospectId, { transaction, lock = false } = {}) => {
     const projects = [];
 
     for (const tower of entity.towers || []) {
-      const floors = tower.floorRecords || [];
-      const allFloorIds = floors.map((floor) => floor.id);
-      const labelOf = new Map(floors.map((floor) => [floor.id, floor.floorLabel]));
-      const towerQuotations = accepted.get(tower.id) || [];
-      const coverage = await coverageOf(towerQuotations, allFloorIds, transaction);
-      const projectByQuotation = new Map(
-        (tower.convertedProjects || []).map((project) => [project.sourceQuotationId, project])
-      );
-      const floorsText = (cover) =>
-        cover.allFloors ? null : floorListText(cover.floorIds.map((id) => labelOf.get(id)));
-
-      // projects made before floor-wise quotations have no matching quotation id: they cover
-      // the tower's accepted quotation of that time
-      const unmatchedProjects = (tower.convertedProjects || []).filter(
-        (project) => !towerQuotations.some((quotation) => quotation.id === project.sourceQuotationId)
-      );
-      unmatchedProjects.forEach((project) => {
+      if (tower.convertedProject) {
         convertedTowers.push({
           prospectProjectId: entity.id,
           legalEntity: entityName,
           towerId: tower.id,
           towerName: tower.towerName,
-          quotationId: project.sourceQuotationId ?? null,
-          floors: null,
-          projectId: project.id,
-          projectCode: project.code,
+          projectId: tower.convertedProject.id,
+          projectCode: tower.convertedProject.code,
           clientId: existingClient?.id ?? null,
           clientCode: existingClient?.clientCode ?? null,
         });
-      });
-
-      const covered = new Set();
-      let coversAll = unmatchedProjects.length > 0;
-      for (const quotation of towerQuotations) {
-        const cover = coverage.get(quotation.id);
-        if (cover.allFloors) coversAll = true;
-        cover.floorIds.forEach((id) => covered.add(id));
-
-        const project = projectByQuotation.get(quotation.id);
-        if (project) {
-          convertedTowers.push({
-            prospectProjectId: entity.id,
-            legalEntity: entityName,
-            towerId: tower.id,
-            towerName: tower.towerName,
-            quotationId: quotation.id,
-            floors: floorsText(cover),
-            projectId: project.id,
-            projectCode: project.code,
-            clientId: existingClient?.id ?? null,
-            clientCode: existingClient?.clientCode ?? null,
-          });
-          continue;
-        }
-
-        const floorLabel = floorsText(cover);
-        projects.push({
-          tower,
-          quotation,
-          floorLabel,
-          values: {
-            name: `${entityName} - ${tower.towerName}${floorLabel ? ` (Floors ${floorLabel})` : ""}`.slice(0, 320),
-            location: textOrNull(entity.projectLocation) || textOrNull(entity.city),
-            projectType: textOrNull(entity.projectType),
-            status: "MOBILISATION",
-            startDate: toDateOnly(startDate),
-            dueDate: dueDateFor(startDate, quotation.deliveryPeriodValue, quotation.deliveryPeriodUnit),
-            projectManager: textOrNull(entity.contactPerson),
-            contractValue: quotation.grandTotal,
-            description: textOrNull(quotation.title),
-            floors: cover.allFloors ? tower.floors ?? null : cover.floorIds.length,
-            sourceProspectId: prospect.id,
-            sourceProspectProjectId: entity.id,
-            sourceTowerId: tower.id,
-            sourceQuotationId: quotation.id,
-          },
-        });
+        continue;
       }
 
-      // floors no accepted quotation covers
-      const uncovered = coversAll ? [] : allFloorIds.filter((id) => !covered.has(id));
-      const nothingAccepted = !towerQuotations.length && !unmatchedProjects.length;
-      if (nothingAccepted || uncovered.length) {
+      const quotation = accepted.get(tower.id);
+      if (!quotation) {
         const last = latest.get(tower.id);
         skippedTowers.push({
           prospectProjectId: entity.id,
           legalEntity: entityName,
           towerId: tower.id,
           towerName: tower.towerName,
-          floors: nothingAccepted ? null : floorListText(uncovered.map((id) => labelOf.get(id))),
-          reason: nothingAccepted
-            ? last
-              ? `No accepted quotation (latest ${last.quotationCode} is ${last.status}).`
-              : "No quotation yet."
-            : `Floor(s) ${floorListText(uncovered.map((id) => labelOf.get(id)))} have no accepted quotation yet.`,
+          reason: last
+            ? `No accepted quotation (latest ${last.quotationCode} is ${last.status}).`
+            : "No quotation yet.",
         });
+        continue;
       }
+
+      projects.push({
+        tower,
+        quotation,
+        values: {
+          name: `${entityName} - ${tower.towerName}`.slice(0, 320),
+          location: textOrNull(entity.projectLocation) || textOrNull(entity.city),
+          projectType: textOrNull(entity.projectType),
+          status: "MOBILISATION",
+          startDate: toDateOnly(startDate),
+          dueDate: dueDateFor(startDate, quotation.deliveryPeriodValue, quotation.deliveryPeriodUnit),
+          projectManager: textOrNull(entity.contactPerson),
+          contractValue: quotation.grandTotal,
+          description: textOrNull(quotation.title),
+          floors: tower.floors ?? null,
+          sourceProspectId: prospect.id,
+          sourceProspectProjectId: entity.id,
+          sourceTowerId: tower.id,
+          sourceQuotationId: quotation.id,
+        },
+      });
     }
 
     if (!projects.length) continue;
@@ -258,7 +187,6 @@ const buildPlan = async (prospectId, { transaction, lock = false } = {}) => {
         city: textOrNull(entity.city),
         state: textOrNull(entity.state),
         pinCode: textOrNull(entity.pincode),
-        fireAuthorityId: entity.fireAuthorityId ?? null,
         fireAuthority: textOrNull(entity.fireAuthority),
         fireRequirements: textOrNull(entity.fireRequirements),
         description: textOrNull(entity.projectDescription),
@@ -298,11 +226,9 @@ const planSummary = ({ prospect, clients, skippedTowers, convertedTowers, startD
     mobile: values.mobile,
     email: values.email,
     gstin: values.gstin,
-    projects: projects.map(({ tower, quotation, floorLabel, values: project }) => ({
+    projects: projects.map(({ tower, quotation, values: project }) => ({
       towerId: tower.id,
       towerName: tower.towerName,
-      // quoted floors when floor-wise, null when the quotation covers the whole tower
-      floorLabels: floorLabel,
       name: project.name,
       quotationId: quotation.id,
       quotationCode: quotation.quotationCode,

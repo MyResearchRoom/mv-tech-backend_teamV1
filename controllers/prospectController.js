@@ -17,7 +17,7 @@ const CLEARABLE_PROJECT_FIELDS = [
   "gstin", "pan", "city", "state", "pincode", "contactPerson",
   "email", "mobile", "website",
   "projectDescription", "expectedTimeline", "fireAuthority", "fireRequirements",
-  "projectStatusId", "fireAuthorityId",
+  "projectStatusId",
 ];
 
 const nullifyBlanks = (source = {}, target, keys) => {
@@ -114,7 +114,7 @@ exports.getAllProspects = async (req, res) => {
           required: false,
           attributes: [
             "id", "projectName", "projectType", "projectLocation", "projectStatus",
-            "projectTypeId", "projectStatusId", "fireAuthority", "fireAuthorityId",
+            "projectTypeId", "projectStatusId",
           ],
           include: masterIncludes("ProspectProject"),
         },

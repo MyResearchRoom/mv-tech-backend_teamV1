@@ -91,13 +91,6 @@ const quotationFormRules = [
     .optional({ values: "null" })
     .isFloat({ min: 0, max: 999999999999 }).withMessage("Labour & installation charge must be 0 or more.")
     .toFloat(),
-
-  // floors of the tower to quote (prospect_tower_floors ids); left out = every floor (create) /
-  // the current floors (edit). Checked against the tower in the controller.
-  body("floorIds")
-    .optional({ values: "null" })
-    .isArray({ min: 1, max: 1000 }).withMessage("Select at least one floor."),
-  body("floorIds.*").isInt({ min: 1 }).withMessage("Invalid floor.").toInt(),
 ];
 
 const createQuotationRules = [
@@ -168,11 +161,6 @@ const approvedEstimationsRules = [
   optionalIdQuery("towerId"),
 ];
 
-const estimationFloorsRules = [
-  param("estimationId").isInt({ min: 1 }).withMessage("Reference BOQ ID must be a positive integer.").toInt(),
-  optionalIdQuery("exceptQuotationId"),
-];
-
 module.exports = {
   createQuotationRules,
   updateQuotationRules,
@@ -183,5 +171,4 @@ module.exports = {
   reviseQuotationRules,
   listQuotationRules,
   approvedEstimationsRules,
-  estimationFloorsRules,
 };

@@ -76,7 +76,7 @@ const PROJECT_FIELDS = [
   "projectLocation", "city", "state", "pincode", "contactPerson", "status",
   "email", "mobile", "website",
   "expectedTimeline", "fireAuthority", "fireRequirements", "projectDescription",
-  "projectTypeId", "projectStatusId", "fireAuthorityId",
+  "projectTypeId", "projectStatusId",
 ];
 
 // Prospect -> project -> towers, each with its master dropdown values
