@@ -49,13 +49,4 @@ router.get(
   clientController.getClientById
 );
 
-// approved quotations of the client's projects
-router.get(
-  "/:id/quotations",
-  authenticate(), checkAccess(MODULE_KEYS.CLIENTS),
-  clientIdRule,
-  validate,
-  clientController.getClientQuotations
-);
-
 module.exports = router;

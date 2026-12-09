@@ -1,6 +1,5 @@
 const { Op } = require("sequelize");
-const { Project, ProspectEstimation } = require("../models");
-const estimationService = require("../services/prospectEstimationService");
+const { Project } = require("../models");
 const { validateQueryParams } = require("../utils/validateQueryParams");
 
 const sendError = (res, error, fallback, label) => {
@@ -69,11 +68,7 @@ exports.getProjectById = async (req, res) => {
         { association: "creator", attributes: ["id", "name"], required: false },
         {
           association: "client",
-          attributes: [
-            "id", "clientCode", "name", "contactPerson", "mobile", "email", "gstin",
-            // address and company: the "Quotation to" block of the quotation PDF
-            "companyId", "location", "city", "state", "pinCode",
-          ],
+          attributes: ["id", "clientCode", "name", "contactPerson", "mobile", "email", "gstin"],
           required: false,
         },
         { association: "sourceProspect", attributes: ["id", "prospectCode", "companyName"], required: false },
@@ -94,87 +89,5 @@ exports.getProjectById = async (req, res) => {
     return res.status(200).json({ success: true, message: "Project fetched successfully.", data: project.toJSON() });
   } catch (error) {
     return sendError(res, error, "Failed to get project.", "Get Project By Id Error");
-  }
-};
-
-/* ---------------- BOQ / estimations of a project ---------------- */
-
-// The project, its source tower and the estimation its accepted quotation was built on.
-const loadProjectForEstimations = async (projectId) => {
-  const project = await Project.findByPk(projectId, {
-    attributes: ["id", "code", "name", "sourceTowerId", "sourceQuotationId"],
-    include: [
-      { association: "sourceTower", attributes: ["id", "towerName"], required: false },
-      { association: "sourceQuotation", attributes: ["id", "quotationCode", "estimationId", "estimationCode"], required: false },
-    ],
-  });
-  if (!project) throw Object.assign(new Error("Project not found."), { status: 404 });
-  return project;
-};
-
-// GET /api/project/:id/estimations
-// Every estimation (BOQ) version of the project's tower, newest first. The version the accepted
-// quotation used is flagged `usedInQuotation` and returned as `quotationEstimationId`.
-exports.getProjectEstimations = async (req, res) => {
-  try {
-    const project = await loadProjectForEstimations(req.params.id);
-    const quotationEstimationId = project.sourceQuotation?.estimationId ?? null;
-    const projectInfo = {
-      id: project.id,
-      code: project.code,
-      name: project.name,
-      quotation: project.sourceQuotation
-        ? { id: project.sourceQuotation.id, quotationCode: project.sourceQuotation.quotationCode }
-        : null,
-    };
-
-    if (!project.sourceTowerId) {
-      return res.status(200).json({
-        success: true,
-        message: "This project has no source tower, so it has no estimations.",
-        data: { project: projectInfo, tower: null, quotationEstimationId, versions: [] },
-      });
-    }
-
-    const { tower, versions } = await estimationService.listVersions(project.sourceTowerId);
-    const latestVersion = versions.length ? versions[0].version : null;
-
-    return res.status(200).json({
-      success: true,
-      message: "Project estimations fetched successfully.",
-      data: {
-        project: projectInfo,
-        tower,
-        quotationEstimationId,
-        versions: versions.map((version) => {
-          const row = version.toJSON();
-          return {
-            ...row,
-            isLatest: row.version === latestVersion,
-            usedInQuotation: row.id === quotationEstimationId,
-          };
-        }),
-      },
-    });
-  } catch (error) {
-    return sendError(res, error, "Failed to get project estimations.", "Get Project Estimations Error");
-  }
-};
-
-// GET /api/project/:id/estimations/:estimationId
-// Full view of one estimation version (same data as GET /api/prospectEstimation/getById/:id),
-// only when it belongs to the project's tower.
-exports.getProjectEstimationById = async (req, res) => {
-  try {
-    const project = await loadProjectForEstimations(req.params.id);
-    const estimation = await ProspectEstimation.findByPk(req.params.estimationId, { attributes: ["id", "towerId"] });
-    if (!estimation || !project.sourceTowerId || estimation.towerId !== project.sourceTowerId) {
-      return res.status(404).json({ success: false, message: "Estimation not found for this project." });
-    }
-
-    const data = await estimationService.getEstimationDetails(estimation.id);
-    return res.status(200).json({ success: true, message: "Estimation fetched successfully.", data });
-  } catch (error) {
-    return sendError(res, error, "Failed to get estimation.", "Get Project Estimation Error");
   }
 };

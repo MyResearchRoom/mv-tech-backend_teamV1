@@ -9,11 +9,6 @@ const MASTER_FIELDS = {
   ProspectProject: [
     { idField: "projectTypeId", textField: "projectType", typeCode: MASTER_TYPE_CODES.PROJECT_TYPE, as: "projectTypeMaster" },
     { idField: "projectStatusId", textField: "projectStatus", typeCode: MASTER_TYPE_CODES.PROJECT_STATUS, as: "projectStatusMaster" },
-    { idField: "fireAuthorityId", textField: "fireAuthority", typeCode: MASTER_TYPE_CODES.FIRE_AUTHORITY, as: "fireAuthorityMaster" },
-  ],
-  // a converted legal entity: fire authority is copied from its prospect_projects row
-  Client: [
-    { idField: "fireAuthorityId", textField: "fireAuthority", typeCode: MASTER_TYPE_CODES.FIRE_AUTHORITY, as: "fireAuthorityMaster" },
   ],
   ProspectTower: [
     { idField: "occupancyId", textField: "occupancy", typeCode: MASTER_TYPE_CODES.TOWER_OCCUPANCY, as: "occupancyMaster" },

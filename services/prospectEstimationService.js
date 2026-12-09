@@ -1043,66 +1043,6 @@ exports.getLatestEstimationWithLayout = async (towerId) => {
 
 // Master list quantities of a prospect project, tower-wise, from prospect_estimation_items
 // (latest version of each tower's estimation), plus project totals per master list item.
-// Quantity of each master list item on each floor, per estimation:
-//   Map(estimationId -> [{ floorId, floorLabel, floorNo, floorType, items: [{ masterListId, quantity }] }])
-// From prospect_estimation_room_items (ROOM and FLOOR scope). Floors are ordered bottom to top
-// (floorNo: basements are negative); a floor that was deleted since (floorId NULL) keeps its
-// copied floorLabel and comes last. A duplex room counts on the flat's entry floor.
-async function floorQuantitiesOf(estimationIds, towerIds) {
-  const result = new Map();
-  if (!estimationIds.length) return result;
-
-  const [roomItems, floors] = await Promise.all([
-    ProspectEstimationRoomItem.findAll({
-      where: { estimationId: estimationIds },
-      attributes: ["estimationId", "masterListId", "floorId", "floorLabel", "quantity"],
-      raw: true,
-    }),
-    ProspectTowerFloor.findAll({
-      where: { towerId: towerIds },
-      attributes: ["id", "floorNo", "floorLabel", "floorType"],
-      raw: true,
-    }),
-  ]);
-  const floorById = new Map(floors.map((floor) => [floor.id, floor]));
-
-  // estimationId -> floorKey -> { floor, items: Map(masterListId -> quantity) }
-  const grouped = new Map();
-  for (const item of roomItems) {
-    const floor = item.floorId != null ? floorById.get(item.floorId) : null;
-    const floorKey = floor ? `id:${floor.id}` : `label:${item.floorLabel || "-"}`;
-    if (!grouped.has(item.estimationId)) grouped.set(item.estimationId, new Map());
-    const byFloor = grouped.get(item.estimationId);
-    if (!byFloor.has(floorKey)) {
-      byFloor.set(floorKey, {
-        floorId: floor ? floor.id : null,
-        floorLabel: floor ? floor.floorLabel : item.floorLabel || "",
-        floorNo: floor ? floor.floorNo : null,
-        floorType: floor ? floor.floorType : null,
-        items: new Map(),
-      });
-    }
-    const entry = byFloor.get(floorKey);
-    entry.items.set(item.masterListId, round2((entry.items.get(item.masterListId) || 0) + Number(item.quantity)));
-  }
-
-  for (const [estimationId, byFloor] of grouped) {
-    const list = [...byFloor.values()]
-      .sort((a, b) => {
-        if (a.floorNo == null && b.floorNo == null) return String(a.floorLabel).localeCompare(String(b.floorLabel), undefined, { numeric: true });
-        if (a.floorNo == null) return 1;
-        if (b.floorNo == null) return -1;
-        return a.floorNo - b.floorNo;
-      })
-      .map(({ items, ...floor }) => ({
-        ...floor,
-        items: [...items.entries()].map(([masterListId, quantity]) => ({ masterListId, quantity })),
-      }));
-    result.set(estimationId, list);
-  }
-  return result;
-}
-
 exports.getProjectItemQuantities = async (prospectProjectId) => {
   const project = await ProspectProject.findByPk(prospectProjectId, {
     attributes: ["id", "prospectId", "projectName", "projectLocation", "status"],
@@ -1139,8 +1079,6 @@ exports.getProjectItemQuantities = async (prospectProjectId) => {
     if (!linesByEstimation.has(line.estimationId)) linesByEstimation.set(line.estimationId, []);
     linesByEstimation.get(line.estimationId).push(line);
   });
-
-  const floorsByEstimation = await floorQuantitiesOf(latestIds, towers.map((tower) => tower.id));
 
   const totals = new Map();
   const towerRows = towers.map((tower) => {
@@ -1180,8 +1118,6 @@ exports.getProjectItemQuantities = async (prospectProjectId) => {
       estimation,
       items,
       otherCharges: towerLines.filter((line) => line.lineType === "OTHER_CHARGE"),
-      // floor-wise quantities of the items (room items + floor-level items), bottom floor first
-      floors: estimation ? floorsByEstimation.get(estimation.id) || [] : [],
     };
   });
 

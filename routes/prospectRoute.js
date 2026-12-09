@@ -9,6 +9,7 @@ const {
     prospectProjectIdRule,
     addProspectProjectTowersRules,
     documentOwnerRules,
+    uploadProspectDrawingsRules,
     companyIdQueryRule,
     prospectListRules,
     towerIdRule,
@@ -34,8 +35,14 @@ router.post(
     prospectController.createProspect
 );
 
-// read-only prospect lookups: also used by the BOQ & Estimation screen
-const PROSPECT_READ_SCREENS = [MODULE_KEYS.PROSPECTS, MODULE_KEYS.BOQ_ESTIMATION];
+// read-only prospect lookups: also used by the BOQ & Estimation and Design & Drawings screens
+const PROSPECT_READ_SCREENS = [
+    MODULE_KEYS.PROSPECTS,
+    MODULE_KEYS.BOQ_ESTIMATION,
+    MODULE_KEYS.DESIGN_DRAWINGS,
+];
+
+const DRAWING_SCREENS = [MODULE_KEYS.PROSPECTS, MODULE_KEYS.DESIGN_DRAWINGS];
 
 router.get(
     "/getAllProspect",
@@ -56,13 +63,13 @@ router.get(
 
 router.get(
     "/documents/:id", 
-    authenticate(), checkAccess(MODULE_KEYS.PROSPECTS),
+    authenticate(), checkAccess(DRAWING_SCREENS),
     prospectController.getDocumentById
 );
 
 router.get(
     "/documents",
-    authenticate(), checkAccess(MODULE_KEYS.PROSPECTS),
+    authenticate(), checkAccess(DRAWING_SCREENS),
     documentOwnerRules,
     validate,
     prospectController.getDocumentsByOwner
@@ -70,16 +77,16 @@ router.get(
 
 router.post(
     "/:id/drawings",
-    authenticate(), checkAccess(MODULE_KEYS.PROSPECTS),
-    prospectIdRule,
-    validate,
+    authenticate(), checkAccess(DRAWING_SCREENS),
     uploadDrawings,
+    uploadProspectDrawingsRules,
+    validate,
     prospectController.uploadProspectDrawings
 );
 
 router.delete(
     "/documents/:id",
-    authenticate(), checkAccess(MODULE_KEYS.PROSPECTS),
+    authenticate(), checkAccess(DRAWING_SCREENS),
     prospectController.deleteDocumentById
 );
 

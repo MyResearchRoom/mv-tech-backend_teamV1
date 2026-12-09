@@ -33,7 +33,6 @@ exports.clientListRules = [
 /* ---------------- projects ---------------- */
 
 exports.projectIdRule = [idParam("id", "project")];
-exports.projectEstimationIdRule = [idParam("id", "project"), idParam("estimationId", "estimation")];
 
 exports.projectListRules = [
   companyIdQuery,

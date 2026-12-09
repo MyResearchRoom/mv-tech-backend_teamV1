@@ -5,9 +5,8 @@ const PROJECT_STATUSES = [
     'HANDOVER', 'COMPLETED', 'ON_HOLD', 'CANCELLED',
 ];
 
-// A project is an accepted quotation of a prospect tower: one per accepted quotation (a tower
-// quoted floor-wise in several quotations becomes several projects), under the client its
-// legal entity became.
+// A project is a converted tower: one per prospect tower with an accepted quotation,
+// under the client its legal entity became.
 module.exports = (sequelize) => {
     class Project extends Model {
         static associate(models) {
@@ -57,8 +56,8 @@ module.exports = (sequelize) => {
 
             sourceProspectId: { type: DataTypes.INTEGER, allowNull: true },
             sourceProspectProjectId: { type: DataTypes.INTEGER, allowNull: true },
-            sourceTowerId: { type: DataTypes.INTEGER, allowNull: true },
-            sourceQuotationId: { type: DataTypes.INTEGER, allowNull: true, unique: true },
+            sourceTowerId: { type: DataTypes.INTEGER, allowNull: true, unique: true },
+            sourceQuotationId: { type: DataTypes.INTEGER, allowNull: true },
 
             createdBy: { type: DataTypes.INTEGER, allowNull: true },
         },
@@ -72,7 +71,6 @@ module.exports = (sequelize) => {
                 { fields: ['clientId'], name: 'idx_projects_client' },
                 { fields: ['status'], name: 'idx_projects_status' },
                 { fields: ['sourceProspectId'], name: 'idx_projects_source_prospect' },
-                { fields: ['sourceTowerId'], name: 'idx_projects_source_tower' },
             ],
         }
     );

@@ -13,10 +13,6 @@ module.exports = (sequelize) => {
                 foreignKey: 'sourceProspectProjectId', as: 'sourceProspectProject'
             });
 
-            Client.belongsTo(models.MasterDropdownValue, {
-                foreignKey: 'fireAuthorityId', as: 'fireAuthorityMaster'
-            });
-
             Client.hasMany(models.Project, { foreignKey: 'clientId', as: 'projects' });
 
             Client.hasMany(models.Document, {
@@ -52,8 +48,7 @@ module.exports = (sequelize) => {
             state: { type: DataTypes.STRING(80), allowNull: true },
             pinCode: { type: DataTypes.STRING(10), allowNull: true },
             country: { type: DataTypes.STRING(60), allowNull: true, defaultValue: 'India' },
-            fireAuthority: { type: DataTypes.STRING(150), allowNull: true }, // copied FIRE_AUTHORITY name
-            fireAuthorityId: { type: DataTypes.INTEGER, allowNull: true }, // master_dropdown_values (FIRE_AUTHORITY)
+            fireAuthority: { type: DataTypes.STRING(150), allowNull: true },
             fireRequirements: { type: DataTypes.TEXT, allowNull: true },
             description: { type: DataTypes.TEXT, allowNull: true },
 

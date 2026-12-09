@@ -19,6 +19,10 @@ module.exports = (sequelize) => {
                 foreignKey: 'towerId', as: 'estimations'
             });
 
+            ProspectTower.hasMany(models.Document, {
+                foreignKey: 'towerId', as: 'documents'
+            });
+
             ProspectTower.belongsTo(models.MasterDropdownValue, {
                 foreignKey: 'occupancyId', as: 'occupancyMaster'
             });
@@ -27,14 +31,9 @@ module.exports = (sequelize) => {
                 foreignKey: 'statusId', as: 'statusMaster'
             });
 
-            // the first project this tower became when the prospect was converted. Once a tower
-            // has a project its layout and estimation are read-only.
+            // the project this tower became when the prospect was converted
             ProspectTower.hasOne(models.Project, {
                 foreignKey: 'sourceTowerId', as: 'convertedProject', constraints: false
-            });
-            // every project of this tower: one per accepted quotation (floor-wise quotations)
-            ProspectTower.hasMany(models.Project, {
-                foreignKey: 'sourceTowerId', as: 'convertedProjects', constraints: false
             });
         }
     }
