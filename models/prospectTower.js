@@ -19,6 +19,10 @@ module.exports = (sequelize) => {
                 foreignKey: 'towerId', as: 'estimations'
             });
 
+            ProspectTower.hasMany(models.Document, {
+                foreignKey: 'towerId', as: 'documents'
+            });
+
             ProspectTower.belongsTo(models.MasterDropdownValue, {
                 foreignKey: 'occupancyId', as: 'occupancyMaster'
             });

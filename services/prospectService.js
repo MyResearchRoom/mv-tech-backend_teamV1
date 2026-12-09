@@ -212,6 +212,7 @@ exports.getProspectById = async (id) =>
         {
           association: "documents",
           attributes: { exclude: ["document"] },
+          include: [{ association: "tower", attributes: ["id", "towerName"], required: false }],
         },
       ],
     })
@@ -220,7 +221,7 @@ exports.getProspectById = async (id) =>
 exports.getDocumentsByOwner = (
   ownerId,
   ownerType,
-  { limit, offset, isAll, searchTerm }
+  { limit, offset, isAll, searchTerm, towerId }
 ) => {
   const queryOptions = {
     where: {
@@ -234,12 +235,20 @@ exports.getDocumentsByOwner = (
       {
         association: "uploader",
         attributes: ["id", "name"],
-      
+      },
+      {
+        association: "tower",
+        attributes: ["id", "towerName"],
+        required: false,
       },
     ],
     order: [["createdAt", "DESC"]],
     distinct: true,
   };
+
+  if (towerId) {
+    queryOptions.where.towerId = towerId;
+  }
 
   if (searchTerm) {
     queryOptions.where[Op.or] = [
@@ -258,7 +267,7 @@ exports.getDocumentsByOwner = (
   return Document.findAndCountAll(queryOptions);
 };
 
-exports.uploadProspectDrawings = async (id, files, user) =>
+exports.uploadProspectDrawings = async (id, files, user, { towerId = null } = {}) =>
   sequelize.transaction(async (t) => {
     const prospect = await Prospect.findByPk(id, {
       attributes: ["id", "status", "convertedClientId"],
@@ -268,6 +277,26 @@ exports.uploadProspectDrawings = async (id, files, user) =>
     if (!prospect) throw httpError(404, "Prospect not found.");
     if (prospect.status === "CONVERTED" || prospect.convertedClientId) {
       throw httpError(409, "A converted prospect is read-only. Its documents cannot be uploaded.");
+    }
+
+    let resolvedTower = null;
+    if (towerId != null) {
+      resolvedTower = await ProspectTower.findOne({
+        where: { id: towerId },
+        include: [
+          {
+            association: "prospectProject",
+            attributes: ["id", "prospectId"],
+            where: { prospectId: id },
+            required: true,
+          },
+        ],
+        attributes: ["id", "towerName", "prospectProjectId"],
+        transaction: t,
+      });
+      if (!resolvedTower) {
+        throw httpError(422, "Selected tower does not belong to this prospect.");
+      }
     }
 
     const existingDocuments = await Document.findAll({
@@ -288,10 +317,11 @@ exports.uploadProspectDrawings = async (id, files, user) =>
       const version = (latestVersionByName.get(file.originalname) || 0) + 1;
       latestVersionByName.set(file.originalname, version);
 
-      createdDocuments.push(await Document.create(
+      const created = await Document.create(
         {
           ownerType: "prospect",
           ownerId: id,
+          towerId: resolvedTower ? resolvedTower.id : null,
           category: "Drawing",
           fileName: file.originalname,
           version,
@@ -300,7 +330,12 @@ exports.uploadProspectDrawings = async (id, files, user) =>
           uploadedBy: user.id,
         },
         { transaction: t }
-      ));
+      );
+      created.setDataValue(
+        "tower",
+        resolvedTower ? { id: resolvedTower.id, towerName: resolvedTower.towerName } : null
+      );
+      createdDocuments.push(created);
     }
 
     if (files.length) {
@@ -313,7 +348,7 @@ exports.uploadProspectDrawings = async (id, files, user) =>
         entityType: "prospect",
         entityId: id,
         action: "DOCUMENT_UPLOADED",
-        details: `${files.length} drawing document(s) uploaded`,
+        details: `${files.length} drawing document(s) uploaded${resolvedTower ? ` for ${resolvedTower.towerName}` : ""}`,
       },
       { transaction: t }
     );

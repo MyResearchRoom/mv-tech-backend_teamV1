@@ -555,6 +555,18 @@ exports.documentOwnerRules = [
   query("ownerType")
     .isIn(["prospect", "client", "project"])
     .withMessage("Owner type must be prospect, client, or project"),
+  query("towerId")
+    .optional({ values: "falsy" })
+    .isInt({ min: 1 }).withMessage("Invalid tower id")
+    .toInt(),
+];
+
+exports.uploadProspectDrawingsRules = [
+  ...exports.prospectIdRule,
+  body("towerId")
+    .optional({ values: "falsy" })
+    .isInt({ min: 1 }).withMessage("Invalid tower id")
+    .toInt(),
 ];
 
 exports.prospectListRules = [

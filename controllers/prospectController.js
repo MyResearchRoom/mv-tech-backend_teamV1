@@ -158,6 +158,7 @@ exports.getProspectById = async (req, res) => {
         {
           association: "documents",
           attributes: { exclude: ["document"] }, 
+          include: [{ association: "tower", attributes: ["id", "towerName"], required: false }],
         },
         { association: "activities", separate: true, order: [["createdAt", "DESC"]] },
         // converted clients / projects are on each legal entity (project.convertedClient)
@@ -226,7 +227,10 @@ exports.getDocumentById = async (req, res) => {
   try {
     const doc = await Document.findOne({
       where: { id: req.params.id, ownerType: "prospect" },
-      include: [{ association: "uploader", attributes: ["id", "name"] }],
+      include: [
+        { association: "uploader", attributes: ["id", "name"] },
+        { association: "tower", attributes: ["id", "towerName"], required: false },
+      ],
     });
 
     if (!doc) {
@@ -253,10 +257,11 @@ exports.getDocumentById = async (req, res) => {
 exports.getDocumentsByOwner = async (req, res) => {
   try {
     const { page, limit, offset, isAll, searchTerm = "" } = validateQueryParams(req.query);
+    const { towerId } = matchedData(req, { locations: ["query"] });
     const { rows, count } = await prospectService.getDocumentsByOwner(
       Number(req.query.ownerId),
       req.query.ownerType,
-      { limit, offset, isAll,searchTerm: searchTerm.trim(), }
+      { limit, offset, isAll, searchTerm: searchTerm.trim(), towerId: towerId || undefined }
     );
     return res.status(200).json({
       success: true,
@@ -286,10 +291,13 @@ exports.uploadProspectDrawings = async (req, res) => {
       return res.status(400).json({ success: false, message: "Upload at least one drawing." });
     }
 
+    const { towerId = null } = matchedData(req, { locations: ["body"] });
+
     const documents = await prospectService.uploadProspectDrawings(
       Number(req.params.id),
       files,
-      req.user
+      req.user,
+      { towerId }
     );
     return res.status(201).json({
       success: true,
