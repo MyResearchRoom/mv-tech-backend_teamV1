@@ -367,7 +367,13 @@ exports.convertProspect = (prospectId, user) =>
       if (isNewClient) {
         clientNo += 1;
         client = await Client.create(
-          { ...values, clientCode: `${clientPrefix}${clientNo}`, companyId: prospect.companyId, createdBy: user?.id ?? null },
+          {
+            ...values,
+            clientCode: `${clientPrefix}${clientNo}`,
+            companyId: prospect.companyId,
+            source: "PROSPECT",
+            createdBy: user?.id ?? null,
+          },
           { transaction }
         );
       }

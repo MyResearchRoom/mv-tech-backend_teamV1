@@ -49,6 +49,7 @@ const MASTER_USAGE_ONLY = {
   ProspectUnitRoom: [{ idField: "roomTypeId", typeCode: MASTER_TYPE_CODES.ROOM_TYPE }],
   // quotations keep their own copy of the name (warrantyStartsFrom), so a rename doesn't change them
   Quotation: [{ idField: "warrantyStartsFromId", typeCode: MASTER_TYPE_CODES.WARRANTY_STARTS_FROM }],
+  DirectQuotation: [{ idField: "warrantyStartsFromId", typeCode: MASTER_TYPE_CODES.WARRANTY_STARTS_FROM }],
 };
 
 const masterIdFields = (modelName) =>MASTER_FIELDS[modelName].map((f) => f.idField);
