@@ -10,11 +10,9 @@
 // quantity, unit price and labour charge can be changed per revision.
 // Editing a quotation that is no longer a draft saves the changes as the next revision.
 // Only the latest revision of a quotation can be edited, sent, accepted, rejected or cancelled.
-// Floors: a quotation covers selected floors of its tower (floorIds; none / all = every floor).
-// Its ITEM quantities are the estimation's room / floor quantities on those floors. A floor can
-// be in only one open (DRAFT / SENT) or ACCEPTED quotation, so a tower can be quoted in parts
-// (e.g. floors 1-6 now, 7-10 later); each accepted quotation is final and locked, and becomes
-// its own project on conversion (services/quotationFloorService.js).
+// Only one DRAFT or SENT quotation per tower at a time.
+// Only one ACCEPTED quotation per tower: once a tower has one, it is the final (last) version
+// for that tower and no quotation of that tower can be created, edited, revised, sent or accepted.
 // Amounts are calculated here from the lines, never taken from the request.
 
 const { Op, QueryTypes } = require("sequelize");
@@ -25,7 +23,6 @@ const {
   QuotationScope,
   QuotationTerm,
   QuotationItem,
-  QuotationFloor,
   ProspectEstimation,
   ProspectEstimationItem,
   ProspectTower,
@@ -35,16 +32,6 @@ const {
 } = require("../models");
 const { validateQueryParams } = require("../utils/validateQueryParams");
 const { MASTER_TYPE_CODES } = require("../utils/constants");
-const {
-  FloorError,
-  resolveFloorSelection,
-  currentFloorSelection,
-  sameFloors,
-  ensureFloorsFree,
-  replaceFloors,
-  quantitiesOnFloors,
-  estimationFloors,
-} = require("../services/quotationFloorService");
 
 const QUOTATION_PREFIX = "QT";
 const OPEN_STATUSES = ["DRAFT", "SENT"];
@@ -65,7 +52,7 @@ class HttpError extends Error {
 }
 
 const sendError = (res, error, fallbackMessage, logLabel) => {
-  if (error instanceof HttpError || error instanceof FloorError) {
+  if (error instanceof HttpError) {
     return res.status(error.status).json({ success: false, message: error.message });
   }
   if (error.name === "SequelizeUniqueConstraintError") {
@@ -151,8 +138,6 @@ const readQuotationInput = (body = {}) => {
     terms: (body.termsAndConditions || []).map((term) => String(term || "").trim()).filter(Boolean),
     // changed BOQ lines: [{ estimationItemId, quantity?, unitPrice?, labourInstallationCharge? }]
     items: Array.isArray(body.items) ? body.items : [],
-    // floors of the tower to quote; undefined = keep the current floors (edit) / every floor (create)
-    floorIds: Array.isArray(body.floorIds) ? uniqueIds(body.floorIds) : undefined,
   };
 };
 
@@ -229,26 +214,15 @@ const toLine = (row, estimationItemId) => ({
   labourInstallationGstPercent: row.lineType === "ITEM" ? round2(row.labourInstallationGstPercent || 0) : 0,
 });
 
-// Lines of the estimation (items first, then other charges). For some floors only, an ITEM's
-// quantity is its room / floor quantity on those floors; other charges stay as in the BOQ.
-const linesFromEstimation = async (estimationId, selection, transaction) => {
+// Lines of the estimation (items first, then other charges)
+const linesFromEstimation = async (estimationId, transaction) => {
   const rows = await ProspectEstimationItem.findAll({
     where: { estimationId },
     order: [["lineType", "ASC"], ["name", "ASC"], ["id", "ASC"]],
     transaction,
   });
-  const lines = rows.map((row) => toLine(row, row.id));
-  if (!selection || selection.allFloors) return lines;
-
-  const onFloors = await quantitiesOnFloors(estimationId, selection.floorIds, transaction);
-  return lines.map((line) =>
-    line.lineType === "ITEM" ? { ...line, quantity: round2(onFloors.get(line.masterListId) || 0) } : line
-  );
+  return rows.map((row) => toLine(row, row.id));
 };
-
-// Floor-wise quotations leave out the items that are not on their floors
-const withoutEmptyItems = (lines, selection) =>
-  selection.allFloors ? lines : lines.filter((line) => line.lineType !== "ITEM" || Number(line.quantity) > 0);
 
 const linesFromQuotation = async (quotationId, transaction) => {
   const rows = await QuotationItem.findAll({
@@ -259,29 +233,14 @@ const linesFromQuotation = async (quotationId, transaction) => {
   return rows.map((row) => toLine(row, row.estimationItemId));
 };
 
-// Starting lines: the quotation's own lines when it keeps the same BOQ and floors, else the BOQ's
-// lines for the selected floors. With the same BOQ but other floors, the quantities follow the new
-// floors and the quotation's own rates / labour charges (and other charges) are kept.
+// Starting lines: the quotation's own lines when it keeps the same BOQ, else the BOQ's lines.
 // (A quotation made before quotation_items existed has no lines: it uses the BOQ's.)
-const baseLines = async (quotation, estimation, selection, currentSelection, transaction) => {
-  const fresh = () => linesFromEstimation(estimation.id, selection, transaction);
-  if (!quotation || quotation.estimationId !== estimation.id) return fresh();
-
-  const own = await linesFromQuotation(quotation.id, transaction);
-  if (!own.length) return fresh();
-  if (currentSelection && sameFloors(selection, currentSelection)) return own;
-
-  const ownById = new Map(own.map((line) => [Number(line.estimationItemId), line]));
-  return (await fresh()).map((line) => {
-    const saved = ownById.get(Number(line.estimationItemId));
-    if (!saved) return line;
-    return {
-      ...line,
-      unitPrice: saved.unitPrice,
-      labourInstallationCharge: saved.labourInstallationCharge,
-      ...(line.lineType === "OTHER_CHARGE" ? { quantity: saved.quantity } : {}),
-    };
-  });
+const baseLines = async (quotation, estimation, transaction) => {
+  if (quotation && quotation.estimationId === estimation.id) {
+    const own = await linesFromQuotation(quotation.id, transaction);
+    if (own.length) return own;
+  }
+  return linesFromEstimation(estimation.id, transaction);
 };
 
 // Applies the changed quantity / unit price / labour charge, matched by estimationItemId.
@@ -449,13 +408,44 @@ const expireOverdue = (where, transaction) =>
     { where: { ...where, status: "SENT", validUntil: { [Op.lt]: toISODate() } }, transaction }
   );
 
-// Locks the tower row so two quotations can't take the same floors at the same time
-const lockTower = (towerId, transaction) =>
-  ProspectTower.findByPk(towerId, { attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE });
+const ensureNoOpenQuotation = async (towerId, excludeId, transaction) => {
+  const open = await Quotation.findOne({
+    where: {
+      towerId,
+      status: { [Op.in]: OPEN_STATUSES },
+      ...(excludeId ? { id: { [Op.ne]: excludeId } } : {}),
+    },
+    attributes: ["id", "quotationCode", "status"],
+    transaction,
+  });
+  if (open) {
+    throw new HttpError(
+      409,
+      `${open.quotationCode} is still ${open.status.toLowerCase()} for this tower. ` +
+        "Complete, revise or cancel it before creating another quotation."
+    );
+  }
+};
 
-// The quotation's floors can't be in another open or accepted quotation of the tower
-const ensureOwnFloorsFree = (quotation, selection, transaction) =>
-  ensureFloorsFree(quotation.towerId, selection, { exceptQuotationNo: quotation.quotationNo, transaction });
+// One ACCEPTED quotation per tower: it is the final version, the tower is closed for quotations
+const ensureNoAcceptedQuotation = async (towerId, excludeId, transaction) => {
+  const accepted = await Quotation.findOne({
+    where: {
+      towerId,
+      status: "ACCEPTED",
+      ...(excludeId ? { id: { [Op.ne]: excludeId } } : {}),
+    },
+    attributes: ["id", "quotationCode"],
+    transaction,
+  });
+  if (accepted) {
+    throw new HttpError(
+      409,
+      `${accepted.quotationCode} is already accepted for this tower. ` +
+        "It is the final quotation; no other quotation can be created or changed for this tower."
+    );
+  }
+};
 
 // An ACCEPTED quotation is final and locked
 const ensureNotAccepted = (quotation) => {
@@ -505,7 +495,6 @@ const DETAIL_INCLUDE = [
   { model: QuotationScope, as: "scopes" },
   { model: QuotationTerm, as: "terms" },
   { model: QuotationItem, as: "items" },
-  { model: QuotationFloor, as: "floors", attributes: ["id", "floorId", "floorLabel", "sortOrder"] },
   { model: User, as: "creator", attributes: USER_ATTRIBUTES },
   { model: User, as: "sender", attributes: USER_ATTRIBUTES },
   { model: User, as: "accepter", attributes: USER_ATTRIBUTES },
@@ -514,7 +503,6 @@ const DETAIL_INCLUDE = [
 
 const LIST_INCLUDE = [
   { model: ProspectTower, as: "tower", attributes: ["id", "towerName"] },
-  { model: QuotationFloor, as: "floors", attributes: ["id", "floorId", "floorLabel", "sortOrder"], separate: true },
   { model: User, as: "creator", attributes: USER_ATTRIBUTES },
 ];
 
@@ -548,14 +536,6 @@ const formatQuotation = (quotation) => {
     prospectProjectId: q.prospectProjectId,
     companyId: q.companyId,
     tower: q.tower ? { id: q.tower.id, name: q.tower.towerName } : { id: q.towerId },
-    // allFloors: covers every floor of the tower (floors is then [])
-    ...(q.floors && {
-      allFloors: q.floors.length === 0,
-      floors: q.floors
-        .slice()
-        .sort(bySortOrder)
-        .map(({ floorId, floorLabel }) => ({ floorId, floorLabel })),
-    }),
     estimation: {
       id: q.estimationId,
       estimationCode: q.estimationCode,
@@ -692,19 +672,6 @@ exports.getApprovedEstimations = async (req, res) => {
   }
 };
 
-// GET /api/quotation/estimationFloors/:estimationId?exceptQuotationId=
-// Floors of the BOQ's tower for the quotation form: each floor's item quantities
-// ({ estimationItemId: qty }) and the open / accepted quotation that already holds it (takenBy).
-// exceptQuotationId: the quotation being edited (its own floors are not taken).
-exports.getEstimationFloors = async (req, res) => {
-  try {
-    const data = await estimationFloors(req.params.estimationId, req.query.exceptQuotationId);
-    return res.status(200).json({ success: true, message: "BOQ floors fetched successfully.", data });
-  } catch (error) {
-    return sendError(res, error, "Failed to get the BOQ floors.", "Get Estimation Floors Error");
-  }
-};
-
 /* ------------------------------------------------------------------ */
 /* Create / read / edit                                                */
 /* ------------------------------------------------------------------ */
@@ -727,17 +694,13 @@ exports.createQuotation = async (req, res) => {
       const estimation = await getApprovedEstimation(estimationId, { prospectId, towerId }, transaction);
 
       await expireOverdue({ towerId }, transaction);
-      const selection = await resolveFloorSelection(towerId, input.floorIds, transaction);
-      await ensureFloorsFree(towerId, selection, { transaction });
+      await ensureNoAcceptedQuotation(towerId, null, transaction);
+      await ensureNoOpenQuotation(towerId, null, transaction);
 
       const scopeRows = await buildScopeRows(input, transaction);
       await resolveWarrantyStart(input.delivery, transaction);
       const quotationNo = await nextQuotationNo(transaction);
-      const lines = withoutEmptyItems(
-        applyLineChanges(await linesFromEstimation(estimation.id, selection, transaction), input.items),
-        selection
-      );
-      if (!lines.length) throw new HttpError(400, "The selected floors have no BOQ items. Select other floors.");
+      const lines = applyLineChanges(await linesFromEstimation(estimation.id, transaction), input.items);
       const snapshot = snapshotFromLines(estimation, lines);
 
       const quotation = await Quotation.create(
@@ -764,7 +727,6 @@ exports.createQuotation = async (req, res) => {
 
       await replaceChildren(quotation.id, snapshot.grandTotal, { ...input, scopeRows }, transaction);
       await replaceLines(quotation.id, lines, transaction);
-      await replaceFloors(quotation.id, selection, transaction);
       return quotation.id;
     });
 
@@ -906,15 +868,10 @@ const createRevision = async (source, { estimationId, input, quotationDate, vali
     throw new HttpError(400, `A ${source.status.toLowerCase()} quotation can't be revised. ${hint || ""}`.trim());
   }
   await ensureLatestRevision(source, transaction);
-  await lockTower(source.towerId, transaction);
 
   const estimation = await revisionEstimation(source, estimationId, transaction);
-  // the edit form's floors, else the same floors as source
-  const currentSelection = await currentFloorSelection(source, transaction);
-  const selection = input?.floorIds !== undefined
-    ? await resolveFloorSelection(source.towerId, input.floorIds, transaction)
-    : currentSelection;
-  await ensureOwnFloorsFree(source, selection, transaction);
+  await ensureNoAcceptedQuotation(source.towerId, source.id, transaction);
+  await ensureNoOpenQuotation(source.towerId, source.id, transaction);
 
   let dates;
   if (input) {
@@ -929,14 +886,7 @@ const createRevision = async (source, { estimationId, input, quotationDate, vali
   }
 
   const sameEstimation = estimation.id === source.estimationId;
-  const lines = withoutEmptyItems(
-    applyLineChanges(
-      await baseLines(source, estimation, selection, currentSelection, transaction),
-      input?.items || []
-    ),
-    selection
-  );
-  if (!lines.length) throw new HttpError(400, "The selected floors have no BOQ items. Select other floors.");
+  const lines = applyLineChanges(await baseLines(source, estimation, transaction), input?.items || []);
   const snapshot = snapshotFromLines(estimation, lines, sameEstimation ? source.discountAmount : 0);
   const revision = source.revision + 1;
   if (input) await resolveWarrantyStart(input.delivery, transaction);
@@ -1005,7 +955,6 @@ const createRevision = async (source, { estimationId, input, quotationDate, vali
   }
   await replaceChildren(revised.id, snapshot.grandTotal, children, transaction);
   await replaceLines(revised.id, lines, transaction);
-  await replaceFloors(revised.id, selection, transaction);
 
   if (SUPERSEDED_BY_REVISION.includes(source.status)) {
     await source.update({ status: "SUPERSEDED" }, { transaction });
@@ -1029,6 +978,7 @@ exports.updateQuotation = async (req, res) => {
       await expireIfOverdue(quotation, transaction);
       ensureNotAccepted(quotation);
       await ensureLatestRevision(quotation, transaction);
+      await ensureNoAcceptedQuotation(quotation.towerId, quotation.id, transaction);
 
       if (quotation.status !== "DRAFT") {
         const newId = await createRevision(
@@ -1040,7 +990,6 @@ exports.updateQuotation = async (req, res) => {
         return { id: newId, newRevision: true, from: quotation.quotationCode };
       }
 
-      await lockTower(quotation.towerId, transaction);
       // the BOQ can be switched to another approved version of the same tower;
       // a new BOQ brings its own lines, the same BOQ keeps the quotation's lines
       const estimation = await getApprovedEstimation(
@@ -1048,21 +997,8 @@ exports.updateQuotation = async (req, res) => {
         { prospectId: quotation.prospectId, towerId: quotation.towerId },
         transaction
       );
-      const currentSelection = await currentFloorSelection(quotation, transaction);
-      const selection = input.floorIds !== undefined
-        ? await resolveFloorSelection(quotation.towerId, input.floorIds, transaction)
-        : currentSelection;
-      await ensureOwnFloorsFree(quotation, selection, transaction);
-
       const sameEstimation = estimation.id === quotation.estimationId;
-      const lines = withoutEmptyItems(
-        applyLineChanges(
-          await baseLines(quotation, estimation, selection, currentSelection, transaction),
-          input.items
-        ),
-        selection
-      );
-      if (!lines.length) throw new HttpError(400, "The selected floors have no BOQ items. Select other floors.");
+      const lines = applyLineChanges(await baseLines(quotation, estimation, transaction), input.items);
       const snapshot = snapshotFromLines(estimation, lines, sameEstimation ? quotation.discountAmount : 0);
       const scopeRows = await buildScopeRows(input, transaction);
       await resolveWarrantyStart(input.delivery, transaction);
@@ -1081,7 +1017,6 @@ exports.updateQuotation = async (req, res) => {
       );
       await replaceChildren(quotation.id, snapshot.grandTotal, { ...input, scopeRows }, transaction);
       await replaceLines(quotation.id, lines, transaction);
-      await replaceFloors(quotation.id, selection, transaction);
       return { id: quotation.id, newRevision: false };
     });
 
@@ -1113,8 +1048,7 @@ exports.sendQuotation = async (req, res) => {
       if (quotation.validUntil < toISODate()) {
         throw new HttpError(400, "The valid until date has passed. Update it before sending.");
       }
-      await lockTower(quotation.towerId, transaction);
-      await ensureOwnFloorsFree(quotation, await currentFloorSelection(quotation, transaction), transaction);
+      await ensureNoAcceptedQuotation(quotation.towerId, quotation.id, transaction);
 
       const estimation = await ProspectEstimation.findByPk(quotation.estimationId, {
         attributes: ["id", "status", "estimationCode"],
@@ -1150,8 +1084,12 @@ exports.acceptQuotation = async (req, res) => {
 
     await runInTransaction(async (transaction) => {
       const quotation = await findForUpdate(id, transaction);
-      // locks the tower so two quotations of the same floors can't be accepted at the same time
-      await lockTower(quotation.towerId, transaction);
+      // locks the tower so two quotations of it can't be accepted at the same time
+      await ProspectTower.findByPk(quotation.towerId, {
+        attributes: ["id"],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
       await expireIfOverdue(quotation, transaction);
 
       await ensureLatestRevision(quotation, transaction);
@@ -1161,7 +1099,7 @@ exports.acceptQuotation = async (req, res) => {
       if (quotation.status !== "SENT") {
         throw new HttpError(400, `Only a sent quotation can be accepted. ${quotation.quotationCode} is ${quotation.status.toLowerCase()}.`);
       }
-      await ensureOwnFloorsFree(quotation, await currentFloorSelection(quotation, transaction), transaction);
+      await ensureNoAcceptedQuotation(quotation.towerId, quotation.id, transaction);
 
       await quotation.update(
         {

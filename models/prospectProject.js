@@ -28,10 +28,6 @@ module.exports = (sequelize) => {
                 foreignKey: 'projectStatusId', as: 'projectStatusMaster'
             });
 
-            ProspectProject.belongsTo(models.MasterDropdownValue, {
-                foreignKey: 'fireAuthorityId', as: 'fireAuthorityMaster'
-            });
-
             // the client this legal entity became when the prospect was converted
             ProspectProject.hasOne(models.Client, {
                 foreignKey: 'sourceProspectProjectId', as: 'convertedClient', constraints: false
@@ -139,14 +135,8 @@ module.exports = (sequelize) => {
                 type: DataTypes.STRING(100),
                 allowNull: true
             },
-            // copied name of the FIRE_AUTHORITY master value (fireAuthorityId)
             fireAuthority: {
                 type: DataTypes.STRING(150),
-                allowNull: true
-            },
-            // points to master_dropdown_values (typeCode FIRE_AUTHORITY)
-            fireAuthorityId: {
-                type: DataTypes.INTEGER,
                 allowNull: true
             },
             fireRequirements: {

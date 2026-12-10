@@ -1,8 +1,7 @@
 const { Op } = require("sequelize");
-const { Client, Project } = require("../models");
+const { Client } = require("../models");
 const prospectConversionService = require("../services/prospectConversionService");
 const { validateQueryParams } = require("../utils/validateQueryParams");
-const { masterIncludes } = require("../utils/masterDropdownFields");
 
 const sendError = (res, error, fallback, label) => {
   if (error.status) {
@@ -125,7 +124,6 @@ exports.getClientById = async (req, res) => {
     const client = await Client.findByPk(req.params.id, {
       include: [
         { association: "creator", attributes: ["id", "name"], required: false },
-        ...masterIncludes("Client"),
         { association: "sourceProspect", attributes: ["id", "prospectCode", "companyName", "builderProjectName"], required: false },
         { association: "sourceProspectProject", attributes: ["id", "projectName", "entityCode"], required: false },
         {
@@ -150,65 +148,5 @@ exports.getClientById = async (req, res) => {
     return res.status(200).json({ success: true, message: "Client fetched successfully.", data });
   } catch (error) {
     return sendError(res, error, "Failed to get client.", "Get Client By Id Error");
-  }
-};
-
-const APPROVED_QUOTATION_ATTRIBUTES = [
-  "id", "quotationNo", "revision", "quotationCode", "title", "status",
-  "prospectId", "prospectProjectId", "towerId", "estimationId", "estimationCode", "estimationVersion",
-  "quotationDate", "validUntil", "acceptedAt",
-  "subTotal", "gstTotal", "labourTotal", "discountAmount", "grandTotal",
-  "deliveryPeriodValue", "deliveryPeriodUnit", "executionPeriodValue", "executionPeriodUnit",
-  "warrantyMonths", "defectLiabilityMonths",
-];
-
-// GET /api/client/:id/quotations
-// The approved (ACCEPTED) quotation of each of the client's projects: the quotation its tower
-// was converted with. Newest acceptance first, with totals.
-exports.getClientQuotations = async (req, res) => {
-  try {
-    const client = await Client.findByPk(req.params.id, { attributes: ["id", "clientCode", "name"] });
-    if (!client) {
-      return res.status(404).json({ success: false, message: "Client not found." });
-    }
-
-    const projects = await Project.findAll({
-      where: { clientId: client.id },
-      attributes: ["id", "code", "name", "status", "contractValue", "startDate", "dueDate", "sourceProspectId"],
-      include: [
-        { association: "sourceTower", attributes: ["id", "towerName"], required: false },
-        { association: "sourceProspect", attributes: ["id", "prospectCode"], required: false },
-        {
-          association: "sourceQuotation",
-          attributes: APPROVED_QUOTATION_ATTRIBUTES,
-          required: true,
-          include: [{ association: "accepter", attributes: ["id", "name"], required: false }],
-        },
-      ],
-      order: [["id", "ASC"]],
-    });
-
-    const data = projects
-      .map((project) => {
-        const { sourceQuotation, sourceTower, sourceProspect, ...projectFields } = project.toJSON();
-        return {
-          ...sourceQuotation,
-          prospectCode: sourceProspect?.prospectCode || null,
-          tower: sourceTower || null,
-          project: projectFields,
-        };
-      })
-      .sort((a, b) => new Date(b.acceptedAt || 0) - new Date(a.acceptedAt || 0));
-
-    const totalValue = data.reduce((sum, quotation) => sum + Number(quotation.grandTotal || 0), 0);
-
-    return res.status(200).json({
-      success: true,
-      message: "Client quotations fetched successfully.",
-      data,
-      summary: { count: data.length, totalValue: Math.round(totalValue * 100) / 100 },
-    });
-  } catch (error) {
-    return sendError(res, error, "Failed to get client quotations.", "Get Client Quotations Error");
   }
 };

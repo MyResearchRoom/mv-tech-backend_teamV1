@@ -38,14 +38,6 @@ module.exports = (sequelize) => {
             Quotation.hasMany(models.QuotationItem, {
                 foreignKey: 'quotationId', as: 'items', onDelete: 'CASCADE',
             });
-            // floors of the tower this revision covers (none = every floor)
-            Quotation.hasMany(models.QuotationFloor, {
-                foreignKey: 'quotationId', as: 'floors', onDelete: 'CASCADE',
-            });
-            // the project this accepted quotation became on conversion
-            Quotation.hasOne(models.Project, {
-                foreignKey: 'sourceQuotationId', as: 'convertedProject', constraints: false,
-            });
         }
     }
 

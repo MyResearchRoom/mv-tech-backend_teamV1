@@ -6,6 +6,10 @@ module.exports = (sequelize) => {
             Document.belongsTo(models.User, { 
                 foreignKey: 'uploadedBy', as: 'uploader' 
             });
+
+            Document.belongsTo(models.ProspectTower, {
+                foreignKey: 'towerId', as: 'tower'
+            });
         }
     }
 
@@ -24,6 +28,10 @@ module.exports = (sequelize) => {
             ownerId: {
                 type: DataTypes.INTEGER,
                 allowNull: false
+            },
+            towerId: {
+                type: DataTypes.INTEGER,
+                allowNull: true
             },
             category: {
                 type: DataTypes.ENUM("Drawing", "Site Photo", "Document", "Other"),
@@ -67,6 +75,7 @@ module.exports = (sequelize) => {
             timestamps: true,
             indexes: [
                 { fields: ['ownerType', 'ownerId'] },
+                { fields: ['towerId'] },
                 { unique: true, fields: ['ownerType', 'ownerId', 'fileName', 'version'] }
             ]
         }
