@@ -15,6 +15,7 @@ const accessRoutes = require("./accessRoutes");
 const quotationRoutes = require("./quotationRoutes");
 const clientRoutes = require("./clientRoute");
 const projectRoutes = require("./projectRoute");
+const directQuotationRoutes = require("./directQuotationRoutes");
 
 
 
@@ -31,6 +32,8 @@ router.use("/api/masterList", masterListRoutes);
 router.use("/api/roles", roleRoutes);
 router.use("/api/access", accessRoutes);
 router.use("/api/quotation", quotationRoutes);
+// quotations for a new / existing client from Item Master items (no prospect / BOQ)
+router.use("/api/directQuotation", directQuotationRoutes);
 // converted prospects: clients (legal entities) and projects (towers)
 router.use("/api/client", clientRoutes);
 router.use("/api/project", projectRoutes);

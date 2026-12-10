@@ -28,6 +28,10 @@ exports.clientListRules = [
     .optional({ values: "falsy" })
     .isIn(["all", "ACTIVE", "INACTIVE"]).withMessage("Status must be all, ACTIVE or INACTIVE."),
   optionalIdQuery("sourceProspectId", "prospect"),
+  // PROSPECT = converted from a prospect, DIRECT = added from a direct quotation
+  query("source")
+    .optional({ values: "falsy" })
+    .isIn(["all", "PROSPECT", "DIRECT"]).withMessage("Source must be all, PROSPECT or DIRECT."),
 ];
 
 /* ---------------- projects ---------------- */

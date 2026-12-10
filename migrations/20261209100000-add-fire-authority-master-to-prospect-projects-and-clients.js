@@ -1,5 +1,4 @@
 'use strict';
-cls
 
 const TYPE_CODE = 'FIRE_AUTHORITY';
 const TABLES = ['prospect_projects', 'clients'];

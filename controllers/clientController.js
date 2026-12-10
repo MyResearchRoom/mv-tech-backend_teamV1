@@ -65,10 +65,11 @@ exports.convertProspect = async (req, res) => {
 exports.getAllClients = async (req, res) => {
   try {
     const { page, limit, offset, searchTerm, isAll } = validateQueryParams(req.query);
-    const { companyId, status, sourceProspectId } = req.query;
+    const { companyId, status, sourceProspectId, source } = req.query;
 
     const where = { companyId: Number(companyId) };
     if (status && status !== "all") where.status = status;
+    if (source && source !== "all") where.source = source;
     if (sourceProspectId) where.sourceProspectId = Number(sourceProspectId);
     if (searchTerm) {
       const like = `%${searchTerm}%`;
